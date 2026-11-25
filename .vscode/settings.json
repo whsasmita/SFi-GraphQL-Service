@@ -1,0 +1,13 @@
+{
+    "window.title": "SFi-GQL - ${rootName}",
+    "workbench.colorCustomizations": {
+        "titleBar.activeBackground": "#8b6f47",
+        "titleBar.activeForeground": "#ffffff",
+        "titleBar.inactiveBackground": "#8b6f47",
+        "titleBar.inactiveForeground": "#cccccc",
+        "statusBar.background": "#8b6f47",
+        "statusBar.foreground": "#ffffff",
+        "activityBar.border": "#8b6f47",
+        "sideBar.border": "#8b6f47"
+    }
+}

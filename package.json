@@ -1,0 +1,31 @@
+{
+  "name": "sfi-graphql-service",
+  "version": "1.0.0",
+  "description": "GraphQL Gateway Microservice for Semantic Flood Inventory Knowledge Graph (GraphDB)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "keywords": [
+    "semantic-flood",
+    "graphql",
+    "sparql",
+    "graphdb",
+    "knowledge-graph",
+    "microservice"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@apollo/server": "^4.11.3",
+    "axios": "^1.7.9",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "graphql": "^16.10.0",
+    "graphql-tag": "^2.12.7",
+    "morgan": "^1.10.0"
+  }
+}
