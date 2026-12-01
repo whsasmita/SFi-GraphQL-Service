@@ -29,23 +29,32 @@ app.use(cors());
 app.use(express.json());
 app.use(morgan('dev'));
 
-// GraphQL Endpoint
-app.use('/graphql', expressMiddleware(server));
+const API_PREFIX = '/api/v1';
+const GRAPHQL_PATH = `${API_PREFIX}/graphql`;
 
-// REST Health Check Endpoint
-app.get('/health', (req, res) => {
+// GraphQL Endpoint (/api/v1/graphql)
+app.use(GRAPHQL_PATH, expressMiddleware(server));
+
+// REST Health Check Endpoints (/api/v1/health & /health)
+const healthHandler = (req, res) => {
+  const publicBase = process.env.PUBLIC_BASE_URL
+    ? process.env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')
+    : `${req.protocol}://${req.get('host')}`;
   res.json({
     status: 'OK',
     service: 'SFi-graphql-service',
-    graphql_endpoint: `http://localhost:${PORT}/graphql`,
+    graphql_endpoint: `${publicBase}${GRAPHQL_PATH}`,
     timestamp: new Date().toISOString()
   });
-});
+};
+
+app.get(`${API_PREFIX}/health`, healthHandler);
+app.get('/health', healthHandler);
 
 app.listen(PORT, () => {
   console.log(`====================================================`);
   console.log(`🚀 SFi GraphQL Service is running on http://localhost:${PORT}`);
-  console.log(`📡 GraphQL Playground: http://localhost:${PORT}/graphql`);
-  console.log(`📡 Health Check: http://localhost:${PORT}/health`);
+  console.log(`📡 GraphQL Endpoint  : http://localhost:${PORT}${GRAPHQL_PATH}`);
+  console.log(`📡 Health Check      : http://localhost:${PORT}${API_PREFIX}/health`);
   console.log(`====================================================`);
 });
