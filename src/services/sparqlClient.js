@@ -1,4 +1,6 @@
 import axios from 'axios';
+import http from 'node:http';
+import https from 'node:https';
 import dotenv from 'dotenv';
 import { performance } from 'perf_hooks';
 
@@ -9,6 +11,12 @@ const GRAPHDB_REPOSITORY = process.env.GRAPHDB_REPOSITORY || 'flood-events-db';
 
 const SPARQL_ENDPOINT = `${GRAPHDB_BASE_URL}/repositories/${GRAPHDB_REPOSITORY}`;
 
+const sparqlHttp = axios.create({
+  timeout: 15000,
+  httpAgent: new http.Agent({ keepAlive: true, maxSockets: 32 }),
+  httpsAgent: new https.Agent({ keepAlive: true, maxSockets: 32 }),
+});
+
 /**
  * Execute a SPARQL SELECT query against GraphDB and return parsed bindings
  * @param {string} query SPARQL Query string
@@ -16,7 +24,7 @@ const SPARQL_ENDPOINT = `${GRAPHDB_BASE_URL}/repositories/${GRAPHDB_REPOSITORY}`
  */
 export const querySparql = async (query) => {
   try {
-    const response = await axios.post(
+    const response = await sparqlHttp.post(
       SPARQL_ENDPOINT,
       `query=${encodeURIComponent(query)}`,
       {
