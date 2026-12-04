@@ -40,6 +40,7 @@ export const typeDefs = gql`
     articleId: Int!
     titleEn: String
     publishDate: String
+    times: [TimeEntity]
     primaryImpact: Impact
   }
 

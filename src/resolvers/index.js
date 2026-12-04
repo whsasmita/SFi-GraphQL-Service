@@ -71,13 +71,19 @@ export const resolvers = {
         const evRows = await querySparql(`
           PREFIX flood: <http://example.org/ontology/flood#>
           PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-          SELECT ?title ?titleEn ?publishDate ?imp ?impType ?impExpr ?impVal ?impUnit
+          SELECT ?title ?titleEn ?publishDate ?time ?timeExpression ?calendarSystem
+                 ?imp ?impType ?impExpr ?impVal ?impUnit
           WHERE {
             ?event a flood:FloodEvent ;
                    flood:articleId ${latestArtId} .
             OPTIONAL { ?event rdfs:label ?title . }
             OPTIONAL { ?event flood:titleEn ?titleEn . }
             OPTIONAL { ?event flood:publishDate ?publishDate . }
+            OPTIONAL {
+              ?event flood:occursOnDate ?time .
+              ?time flood:timeExpression ?timeExpression .
+              OPTIONAL { ?time flood:calendarSystem ?calendarSystem . }
+            }
             OPTIONAL {
               ?event flood:hasImpact ?imp .
               ?imp a ?impType ; flood:rawImpactExpression ?impExpr .
@@ -95,6 +101,14 @@ export const resolvers = {
             articleId: latestArtId,
             titleEn: er.titleEn || er.title || null,
             publishDate: er.publishDate || null,
+            times: er.time && er.timeExpression
+              ? [{
+                  id: er.time.split('/').pop(),
+                  uri: er.time,
+                  timeExpression: er.timeExpression,
+                  calendarSystem: er.calendarSystem || 'CommonEra',
+                }]
+              : [],
             primaryImpact: er.imp
               ? {
                   id: er.imp.split('/').pop(),
