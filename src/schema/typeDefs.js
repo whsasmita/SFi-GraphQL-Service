@@ -1,9 +1,84 @@
 import gql from 'graphql-tag';
 
 export const typeDefs = gql`
+  input BBoxInput {
+    west: Float!
+    south: Float!
+    east: Float!
+    north: Float!
+  }
+
+  type PageInfo {
+    endCursor: String
+    hasNextPage: Boolean!
+    totalCount: Int!
+  }
+
   """
-  Representasi entitas Provinsi dalam Knowledge Graph
+  Level 1 (MapSummary): Payload super-ringan khusus titik/cluster peta (< 10–30KB)
   """
+  type MapSummaryItem {
+    id: ID!
+    lat: Float!
+    lng: Float!
+    type: String!
+    count: Int!
+    label: String
+  }
+
+  type MapViewportPayload {
+    notModified: Boolean!
+    serverTimestamp: String!
+    totalInViewport: Int!
+    items: [MapSummaryItem!]!
+  }
+
+  """
+  Level 2 (LocationPopup): Data ringkas khusus popup ringkas saat marker diklik (< 2KB)
+  """
+  type PopupReportPreview {
+    articleId: Int!
+    titleEn: String
+    publishDate: String
+    primaryImpact: Impact
+  }
+
+  type LocationPopupSummary {
+    id: ID!
+    uri: String
+    nameEn: String!
+    nameTh: String
+    role: String!
+    adminLevel: Int
+    category: String
+    lat: Float
+    lng: Float
+    formattedAddress: String
+    reportCount: Int!
+    latestReport: PopupReportPreview
+  }
+
+  """
+  Level 3 (EventDetail Triples): Paginasi cursor-based untuk pernyataan RDF & Turtle
+  """
+  type RdfTriple {
+    subject: String!
+    predicate: String!
+    object: String!
+    category: String!
+  }
+
+  type RdfTripleEdge {
+    cursor: String!
+    node: RdfTriple!
+  }
+
+  type RdfTripleConnection {
+    edges: [RdfTripleEdge!]!
+    pageInfo: PageInfo!
+    turtle: String
+  }
+
   type Province {
     id: ID!
     uri: String!
@@ -18,9 +93,6 @@ export const typeDefs = gql`
     floodEvents: [FloodEvent]
   }
 
-  """
-  Representasi entitas Lokasi Administratif / POI
-  """
   type Location {
     id: ID!
     uri: String!
@@ -34,9 +106,6 @@ export const typeDefs = gql`
     parentLocation: Province
   }
 
-  """
-  Representasi kejadian banjir (Flood Event)
-  """
   type FloodEvent {
     id: ID!
     uri: String!
@@ -53,12 +122,19 @@ export const typeDefs = gql`
     times: [TimeEntity]
   }
 
-  """
-  Dampak bencana (Korban jiwa, pengungsi, rumah rusak, tinggi air)
-  """
+  type FloodEventEdge {
+    cursor: String!
+    node: FloodEvent!
+  }
+
+  type FloodEventConnection {
+    edges: [FloodEventEdge!]!
+    pageInfo: PageInfo!
+  }
+
   type Impact {
     id: ID!
-    uri: String!
+    uri: String
     impactType: String!
     rawExpression: String!
     quantityValue: Float
@@ -68,19 +144,13 @@ export const typeDefs = gql`
     locationName: String
   }
 
-  """
-  Entitas Waktu Kejadian
-  """
   type TimeEntity {
     id: ID!
-    uri: String!
+    uri: String
     timeExpression: String!
     calendarSystem: String
   }
 
-  """
-  Node dalam Network Graph Visualizer
-  """
   type GraphNode {
     id: String!
     label: String!
@@ -88,26 +158,17 @@ export const typeDefs = gql`
     adminLevel: Int
   }
 
-  """
-  Edge/Relasi dalam Network Graph Visualizer
-  """
   type GraphEdge {
     source: String!
     target: String!
     label: String!
   }
 
-  """
-  Data lengkap Visual Graph untuk Cytoscape / Vis.js
-  """
   type VisualGraphData {
     nodes: [GraphNode!]!
     edges: [GraphEdge!]!
   }
 
-  """
-  Statistik spasial dan agregasi kejadian banjir
-  """
   type SpatialStatistics {
     totalProvinces: Int!
     totalEvents: Int!
@@ -116,9 +177,6 @@ export const typeDefs = gql`
     totalImpactRecords: Int!
   }
 
-  """
-  Hasil pencarian semantik pada Knowledge Graph
-  """
   type SearchResult {
     id: ID!
     uri: String!
@@ -132,9 +190,16 @@ export const typeDefs = gql`
     sparqlQuery: String
   }
 
-  """
-  Hasil eksekusi kueri SPARQL mentah
-  """
+  type SearchResultEdge {
+    cursor: String!
+    node: SearchResult!
+  }
+
+  type SearchResultConnection {
+    edges: [SearchResultEdge!]!
+    pageInfo: PageInfo!
+  }
+
   type SparqlQueryResult {
     query: String!
     executionTimeMs: Float!
@@ -143,9 +208,6 @@ export const typeDefs = gql`
     rows: [String!]!
   }
 
-  """
-  Status kesehatan koneksi GraphDB
-  """
   type GraphDbHealth {
     status: String!
     repository: String!
@@ -154,12 +216,44 @@ export const typeDefs = gql`
   }
 
   type Query {
-    # 1. Lokasi & Hierarki
+    # --- 3-Level Optimized Web GIS Queries ---
+    mapViewport(
+      bbox: BBoxInput
+      zoom: Int = 6
+      province: String
+      layers: [String]
+      limit: Int = 500
+      updatedSince: String
+    ): MapViewportPayload!
+
+    locationPopup(id: ID!, role: String): LocationPopupSummary
+
+    eventsConnection(
+      province: String
+      bbox: BBoxInput
+      first: Int = 20
+      after: String
+      updatedSince: String
+    ): FloodEventConnection!
+
+    searchConnection(
+      keyword: String!
+      first: Int = 15
+      after: String
+    ): SearchResultConnection!
+
+    eventTriplesConnection(
+      articleId: Int!
+      first: Int = 50
+      after: String
+      includeTurtle: Boolean = false
+    ): RdfTripleConnection!
+
+    # --- Existing Backward-Compatible Queries ---
     getProvinces: [Province!]!
     getProvinceByName(name: String!): Province
     getLocationsByAdminLevel(adminLevel: Int!): [Location!]!
 
-    # 2. Kejadian Banjir
     getFloodEvents(
       province: String
       startDate: String
@@ -177,25 +271,11 @@ export const typeDefs = gql`
     ): Int!
 
     getFloodEventById(id: Int!): FloodEvent
-
-    # 3. Evakuasi & Posko Pengungsian
     getEvacuationLocations(province: String): [Location!]!
-
-    # 4. Statistik & Agregasi
     getSpatialStatistics: SpatialStatistics!
-
-    # 5. Semantic Search & Live SPARQL Execution
     searchKnowledgeGraph(keyword: String!, limit: Int = 15): [SearchResult!]!
     executeCustomSparql(sparql: String!): SparqlQueryResult!
-
-    # 6. Network Graph Visualization (CONSTRUCT equivalent)
-    getVisualGraph(
-      eventId: Int
-      province: String
-      limit: Int = 100
-    ): VisualGraphData!
-
-    # 7. System Health
+    getVisualGraph(eventId: Int, province: String, limit: Int = 100): VisualGraphData!
     getHealth: GraphDbHealth!
   }
 `;
