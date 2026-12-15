@@ -8,6 +8,7 @@ import { expressMiddleware } from '@apollo/server/express4';
 import { typeDefs } from './schema/typeDefs.js';
 import { resolvers } from './resolvers/index.js';
 import { createSparqlDataLoaders } from './services/sparqlDataLoaders.js';
+import { ensureSpatialIndex } from './services/spatialIndexCache.js';
 import { createDepthAndComplexityRule } from './utils/queryValidation.js';
 
 dotenv.config();
@@ -17,21 +18,36 @@ const PORT = process.env.PORT || 4000;
 
 /**
  * Apollo Plugin to attach CDN & Browser Cache-Control headers on public read-only queries
- * (Overrides Apollo Server's default `Cache-Control: no-store` for GET/APQ & read-only POST)
+ * (Overrides Apollo Server's default `Cache-Control: no-store` for GET/APQ & read-only POST,
+ *  while strictly preventing caching of GraphQL errors such as `PersistedQueryNotFound` or empty cold-start responses)
  */
 const httpCacheHeadersPlugin = {
   async requestDidStart() {
     return {
       async willSendResponse({ request, response }) {
+        if (!response.http?.headers) return;
+
         const queryText = request.query || '';
         const isDynamicRawSparql = queryText.includes('executeCustomSparql');
-        if (!isDynamicRawSparql && response.http?.headers) {
-          response.http.headers.set(
-            'Cache-Control',
-            'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
-          );
-          response.http.headers.set('Vary', 'Accept-Encoding');
+        const singleResult =
+          response.body?.kind === 'single' ? response.body.singleResult : null;
+        const hasErrors =
+          Boolean(singleResult?.errors?.length) ||
+          (response.http.status != null && response.http.status >= 400);
+        const hasEmptyProvinces =
+          Array.isArray(singleResult?.data?.getProvinces) &&
+          singleResult.data.getProvinces.length === 0;
+
+        if (isDynamicRawSparql || hasErrors || hasEmptyProvinces) {
+          response.http.headers.set('Cache-Control', 'no-store');
+          return;
         }
+
+        response.http.headers.set(
+          'Cache-Control',
+          'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
+        );
+        response.http.headers.set('Vary', 'Accept-Encoding');
       },
     };
   },
@@ -106,4 +122,17 @@ app.listen(PORT, () => {
   console.log(`🚀 SFi GraphQL Service (Stage 2 Optimized) on http://localhost:${PORT}`);
   console.log(`📡 GraphQL Endpoint  : http://localhost:${PORT}${GRAPHQL_PATH}`);
   console.log(`====================================================`);
+
+  // Non-blocking startup warm-up so spatial index is ready before first browser request
+  ensureSpatialIndex()
+    .then((idx) => {
+      console.log(
+        `✅ Spatial index warmed up: ${idx.provinces.length} provinces, ${idx.points.length} map points`
+      );
+    })
+    .catch((err) => {
+      console.warn(
+        `⚠️ Initial spatial index warm-up deferred (will retry on request): ${err.message}`
+      );
+    });
 });

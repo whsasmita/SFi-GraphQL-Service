@@ -166,7 +166,10 @@ export const resolvers = {
             ?event flood:hasLocation_Flood ?loc .
           `;
         } else {
-          const cleanProv = province.replace(/["\\]/g, '').trim();
+          const cleanProv = province
+            .replace(/\s+Province$/i, '')
+            .replace(/["\\]/g, '')
+            .trim();
           leadClause = `
             ?prov a flood:Province ; rdfs:label ?provLabel .
             FILTER(CONTAINS(LCASE(?provLabel), LCASE("${cleanProv}")))
@@ -361,7 +364,15 @@ export const resolvers = {
 
     getSpatialStatistics: async () => {
       const idx = await ensureSpatialIndex();
-      return idx.stats;
+      return (
+        idx.stats || {
+          totalProvinces: idx.provinces.length,
+          totalEvents: 0,
+          totalFloodLocations: idx.points.length,
+          totalEvacuationLocations: 0,
+          totalImpactRecords: 0,
+        }
+      );
     },
 
     getProvinceByName: async (_, { name }) => {
@@ -559,6 +570,38 @@ export const resolvers = {
     },
 
     getEvacuationLocations: async (_, { province }) => {
+      let provFilterClause = '';
+      if (province && province.trim() && province.toLowerCase() !== 'all') {
+        const idx = await ensureSpatialIndex();
+        const target = province.replace(/\s+Province$/i, '').trim().toLowerCase();
+        const matchedProvs = idx.provinces.filter((p) =>
+          p.nameEn.toLowerCase().includes(target)
+        );
+        const allUris = [
+          ...new Set(
+            matchedProvs.flatMap((p) => (p.uris && p.uris.length ? p.uris : [p.uri]))
+          ),
+        ].filter(Boolean);
+
+        if (allUris.length > 0) {
+          const uriValues = allUris.map((u) => `<${u}>`).join(' ');
+          provFilterClause = `
+            VALUES ?prov { ${uriValues} }
+            ?loc flood:hasParentLocation* ?prov .
+          `;
+        } else {
+          const cleanProv = province
+            .replace(/\s+Province$/i, '')
+            .replace(/["\\]/g, '')
+            .trim();
+          provFilterClause = `
+            ?loc flood:hasParentLocation* ?prov .
+            ?prov a flood:Province ; rdfs:label ?provLabel .
+            FILTER(CONTAINS(LCASE(?provLabel), LCASE("${cleanProv}")))
+          `;
+        }
+      }
+
       const sparql = `
         PREFIX flood: <http://example.org/ontology/flood#>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -566,6 +609,7 @@ export const resolvers = {
 
         SELECT DISTINCT ?loc ?label ?nameTh ?adminLevel ?category ?lat ?lng ?address
         WHERE {
+          ${provFilterClause}
           ?event flood:hasLocation_Evacuation ?loc .
           ?loc rdfs:label ?label .
           OPTIONAL { ?loc flood:nameTh ?nameTh . }
@@ -573,15 +617,6 @@ export const resolvers = {
           OPTIONAL { ?loc flood:category ?category . }
           OPTIONAL { ?loc geo:lat ?lat ; geo:long ?lng . }
           OPTIONAL { ?loc flood:formattedAddress ?address . }
-          ${
-            province
-              ? `
-            ?loc flood:hasParentLocation* ?prov .
-            ?prov a flood:Province ; rdfs:label ?provLabel .
-            FILTER(CONTAINS(LCASE(?provLabel), LCASE("${province.replace(/"/g, '')}")))
-          `
-              : ''
-          }
         }
       `;
       const rows = await querySparql(sparql);

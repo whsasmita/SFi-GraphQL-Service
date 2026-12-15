@@ -26,12 +26,13 @@ let spatialCache = {
   pointById: new Map(),
 };
 
+let inFlightRebuildPromise = null;
+
 function bucketKey(lat, lng) {
   return `${Math.floor(lat / CELL_SIZE_DEG)}_${Math.floor(lng / CELL_SIZE_DEG)}`;
 }
 
-async function rebuildSpatialIndex() {
-  if (spatialCache.refreshing) return;
+async function performSpatialIndexRebuild() {
   spatialCache.refreshing = true;
 
   try {
@@ -47,7 +48,11 @@ async function rebuildSpatialIndex() {
                (SAMPLE(?lat) AS ?latitude) (SAMPLE(?lng) AS ?longitude)
                (COUNT(DISTINCT ?event) AS ?eventCount)
         WHERE {
-          ?prov a flood:Province ; rdfs:label ?label .
+          ?prov a flood:Province .
+          OPTIONAL { ?prov rdfs:label ?rdfsLabel . }
+          OPTIONAL { ?prov flood:nameEn ?enName . }
+          BIND(COALESCE(?rdfsLabel, ?enName) AS ?label)
+          FILTER(BOUND(?label))
           OPTIONAL { ?prov flood:nameTh ?nameTh . }
           OPTIONAL { ?prov geo:lat ?lat ; geo:long ?lng . }
           OPTIONAL {
@@ -70,23 +75,29 @@ async function rebuildSpatialIndex() {
                (MAX(?artId) AS ?latestArticleId)
         WHERE {
           {
-            ?event flood:hasLocation_Flood ?loc ;
-                   flood:articleId ?artId .
+            ?event flood:hasLocation_Flood ?loc .
+            OPTIONAL { ?event flood:articleId ?artId . }
             BIND("FLOOD" AS ?roleType)
           }
           UNION
           {
-            ?event flood:hasLocation_Evacuation ?loc ;
-                   flood:articleId ?artId .
+            ?event flood:hasLocation_Evacuation ?loc .
+            OPTIONAL { ?event flood:articleId ?artId . }
             BIND("EVACUATION" AS ?roleType)
           }
-          ?loc rdfs:label ?label ;
-               geo:lat ?latVal ;
+          OPTIONAL { ?loc rdfs:label ?rdfsLabel . }
+          OPTIONAL { ?loc flood:nameEn ?enName . }
+          BIND(COALESCE(?rdfsLabel, ?enName) AS ?label)
+          FILTER(BOUND(?label))
+          ?loc geo:lat ?latVal ;
                geo:long ?lngVal .
           OPTIONAL { ?loc flood:nameTh ?th . }
           OPTIONAL {
             ?loc flood:hasParentLocation* ?prov .
-            ?prov a flood:Province ; rdfs:label ?provLabel .
+            ?prov a flood:Province .
+            OPTIONAL { ?prov rdfs:label ?pRdfsLabel . }
+            OPTIONAL { ?prov flood:nameEn ?pEnName . }
+            BIND(COALESCE(?pRdfsLabel, ?pEnName) AS ?provLabel)
           }
         }
         GROUP BY ?loc
@@ -153,15 +164,25 @@ async function rebuildSpatialIndex() {
 
     const sr = statsRows[0] || {};
     const stats = {
-      totalProvinces: parseInt(sr.totalProvinces || '77', 10),
-      totalEvents: parseInt(sr.totalEvents || '345', 10),
-      totalFloodLocations: parseInt(sr.totalFloodLocs || String(points.length), 10),
-      totalEvacuationLocations: parseInt(sr.totalEvacLocs || '0', 10),
-      totalImpactRecords: parseInt(sr.totalImpacts || '0', 10),
+      totalProvinces: parseInt(sr.totalProvinces ?? String(provinces.length), 10) || provinces.length,
+      totalEvents: parseInt(sr.totalEvents ?? '0', 10) || 0,
+      totalFloodLocations: parseInt(sr.totalFloodLocs ?? String(points.length), 10) || 0,
+      totalEvacuationLocations: parseInt(sr.totalEvacLocs ?? '0', 10) || 0,
+      totalImpactRecords: parseInt(sr.totalImpacts ?? '0', 10) || 0,
     };
 
+    const hasData = provinces.length > 0 || points.length > 0;
+
+    // Never overwrite a populated cache with an empty rebuild (e.g. during GraphDB restart),
+    // and never pin `builtAt` when cold-start returned 0 provinces & 0 points so the next request retries.
+    if (!hasData && spatialCache.provinces.length > 0) {
+      console.warn('[SpatialIndex] Rebuild returned empty result; retaining previous non-empty cache.');
+      spatialCache.refreshing = false;
+      return spatialCache;
+    }
+
     spatialCache = {
-      builtAt: Date.now(),
+      builtAt: hasData ? Date.now() : 0,
       refreshing: false,
       versionTimestamp: new Date().toISOString(),
       stats,
@@ -170,17 +191,34 @@ async function rebuildSpatialIndex() {
       buckets,
       pointById,
     };
+
+    return spatialCache;
   } catch (err) {
     spatialCache.refreshing = false;
     throw err;
   }
 }
 
+function rebuildSpatialIndex() {
+  if (inFlightRebuildPromise) return inFlightRebuildPromise;
+
+  inFlightRebuildPromise = performSpatialIndexRebuild().finally(() => {
+    inFlightRebuildPromise = null;
+  });
+
+  return inFlightRebuildPromise;
+}
+
 export async function ensureSpatialIndex() {
   const age = Date.now() - spatialCache.builtAt;
-  if (spatialCache.builtAt === 0) {
+  const isEmptyColdCache =
+    spatialCache.builtAt === 0 ||
+    (spatialCache.provinces.length === 0 && spatialCache.points.length === 0);
+
+  if (isEmptyColdCache) {
+    // Single-flight: all concurrent startup requests await the SAME in-flight rebuild promise
     await rebuildSpatialIndex();
-  } else if (age > CACHE_TTL_MS && !spatialCache.refreshing) {
+  } else if (age > CACHE_TTL_MS && !inFlightRebuildPromise) {
     rebuildSpatialIndex().catch((err) =>
       console.warn('[SpatialIndex] Background SWR refresh failed:', err.message)
     );
